@@ -2,7 +2,7 @@
 
 A privacy-first Android caller protection app built with Kotlin and Jetpack Compose.
 
-> **Current milestone: v0.5.0 — user-managed local business directory and caller-source transparency.** Caller is under active development and is not yet a complete Truecaller replacement.
+> **Current milestone: v0.6.0 — searchable business directory with portable JSON backup and restore.** Caller is under active development and is not yet a complete Truecaller replacement.
 
 ## Implemented
 - Native Compose app with Home, Contacts, Caller ID, Reports, Blocklist, and Settings tabs.
@@ -23,6 +23,14 @@ A privacy-first Android caller protection app built with Kotlin and Jetpack Comp
 - Optional category, website, and source-reference notes for local business entries.
 - Business matches are always labelled unverified; source notes are not independently checked.
 - The latest caller record now displays whether it came from saved contacts or an unverified local business entry.
+- Search local business entries by name, phone number, or category.
+- Export the local business directory as a versioned JSON backup using Android's document picker.
+- Import a Caller JSON backup, merging new entries while skipping duplicate or invalid phone numbers.
+- Backup and restore use Android's Storage Access Framework; no broad storage permission is requested.
+
+## Business directory backup
+
+Open **Biz** and use **Export backup** to save a versioned JSON file, or **Import backup** to merge records from a previously exported Caller backup. Existing numbers are not overwritten; duplicate and invalid entries are skipped. Imports are limited to 500 records and 1 MB of JSON. Backups contain user-entered names, numbers, categories, websites, and source notes. Restored records remain unverified. Store backups somewhere trusted because they contain business-contact information.
 
 ## Requirements
 - Android Studio and JDK 17.

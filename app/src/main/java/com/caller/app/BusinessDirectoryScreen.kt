@@ -1,5 +1,7 @@
 package com.caller.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,6 +53,7 @@ fun BusinessDirectoryScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val store = remember { BusinessDirectoryStore(context) }
     var entries by remember { mutableStateOf(store.getEntries()) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var number by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("") }
@@ -58,6 +61,40 @@ fun BusinessDirectoryScreen(modifier: Modifier = Modifier) {
     var source by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val result = runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(store.exportJson()) }
+                    ?: error("Could not open the selected file")
+            }
+            message = if (result.isSuccess) "Backup exported." else "Export failed. Check the selected location."
+            messageIsError = result.isFailure
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val result = runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not read the selected file")
+                store.importJson(raw)
+            }
+            if (result.isSuccess && result.getOrThrow().valid) {
+                val imported = result.getOrThrow()
+                entries = store.getEntries()
+                message = "Import complete: ${imported.added} added, ${imported.skipped} skipped."
+                messageIsError = false
+            } else {
+                message = "Import failed. Choose a valid Caller directory backup."
+                messageIsError = true
+            }
+        }
+    }
+    val filteredEntries = remember(entries, searchQuery) {
+        val query = searchQuery.trim().lowercase()
+        if (query.isBlank()) entries else entries.filter {
+            it.name.lowercase().contains(query) || it.normalizedNumber.contains(query) || it.category.lowercase().contains(query)
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -194,12 +231,37 @@ fun BusinessDirectoryScreen(modifier: Modifier = Modifier) {
         }
 
         item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { exportLauncher.launch("caller-business-backup.json") },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Export backup") }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/json", "text/plain")) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Import backup") }
+            }
+            Text("Backups contain your local records. Imported entries remain unverified.", fontSize = 11.sp, color = CallerMuted)
+        }
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Search business, number or category") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
+            )
+        }
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Your local entries", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = CallerText)
-                Text(entries.size.toString(), fontSize = 13.sp, color = CallerMuted)
+                Text("${filteredEntries.size} / ${entries.size}", fontSize = 13.sp, color = CallerMuted)
             }
         }
 
@@ -220,7 +282,7 @@ fun BusinessDirectoryScreen(modifier: Modifier = Modifier) {
                 }
             }
         } else {
-            items(entries, key = { it.id }) { entry ->
+            items(filteredEntries, key = { it.id }) { entry ->
                 BusinessEntryCard(
                     entry = entry,
                     onDelete = {

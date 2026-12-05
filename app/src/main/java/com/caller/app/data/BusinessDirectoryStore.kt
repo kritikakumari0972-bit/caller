@@ -89,6 +89,84 @@ class BusinessDirectoryStore(context: Context) {
     }
 
     @Synchronized
+    fun exportJson(): String {
+        val array = JSONArray()
+        getEntries().forEach { item ->
+            array.put(JSONObject()
+                .put(KEY_ID, item.id)
+                .put(KEY_NAME, item.name)
+                .put(KEY_NUMBER, item.normalizedNumber)
+                .put(KEY_CATEGORY, item.category)
+                .put(KEY_WEBSITE, item.website)
+                .put(KEY_SOURCE, item.sourceReference)
+                .put(KEY_CREATED_AT, item.createdAtMillis))
+        }
+        return JSONObject()
+            .put("format", "caller-business-directory")
+            .put("version", 1)
+            .put("entries", array)
+            .toString(2)
+    }
+
+    data class ImportResult(val added: Int, val skipped: Int, val valid: Boolean = true)
+
+    @Synchronized
+    fun importJson(raw: String): ImportResult {
+        if (raw.length > MAX_IMPORT_CHARS) return ImportResult(0, 0)
+        return runCatching {
+            val root = JSONObject(raw)
+            require(root.optString("format") == "caller-business-directory")
+            require(root.optInt("version") == 1)
+            val array = root.optJSONArray("entries") ?: throw IllegalArgumentException("Missing entries")
+            val existing = getEntries().toMutableList()
+            val seen = existing.map { it.normalizedNumber }.toMutableSet()
+            var added = 0
+            var skipped = 0
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index)
+                if (item == null) { skipped++; continue }
+                val name = item.optString(KEY_NAME).trim()
+                val number = PhoneNumberNormalizer.normalize(item.optString(KEY_NUMBER))
+                if (name.length !in 2..MAX_NAME_LENGTH ||
+                    PhoneNumberNormalizer.digitCount(number) !in 6..15 ||
+                    !seen.add(number) || existing.size >= MAX_ENTRIES
+                ) {
+                    skipped++
+                    continue
+                }
+                existing.add(LocalBusinessEntry(
+                    id = UUID.randomUUID().toString(),
+                    name = name,
+                    normalizedNumber = number,
+                    category = item.optString(KEY_CATEGORY).take(MAX_CATEGORY_LENGTH),
+                    website = item.optString(KEY_WEBSITE).take(MAX_WEBSITE_LENGTH),
+                    sourceReference = item.optString(KEY_SOURCE).take(MAX_SOURCE_LENGTH),
+                    createdAtMillis = System.currentTimeMillis()
+                ))
+                added++
+            }
+            writeEntries(existing)
+            ImportResult(added, skipped)
+        }.getOrElse { ImportResult(0, 0, valid = false) }
+    }
+
+    @Synchronized
+    private fun writeEntries(entries: List<LocalBusinessEntry>) {
+        val array = JSONArray()
+        entries.take(MAX_ENTRIES).forEach { item ->
+            array.put(JSONObject()
+                .put(KEY_ID, item.id)
+                .put(KEY_NAME, item.name)
+                .put(KEY_NUMBER, item.normalizedNumber)
+                .put(KEY_CATEGORY, item.category)
+                .put(KEY_WEBSITE, item.website)
+                .put(KEY_SOURCE, item.sourceReference)
+                .put(KEY_CREATED_AT, item.createdAtMillis))
+        }
+        preferences.edit().putString(KEY_ENTRIES, array.toString()).apply()
+    }
+
+    @Synchronized
     fun findByNumber(rawNumber: String): LocalBusinessEntry? =
         BusinessDirectoryEngine.findByNumber(rawNumber, getEntries())
 
@@ -122,6 +200,7 @@ class BusinessDirectoryStore(context: Context) {
         const val KEY_SOURCE = "source_reference"
         const val KEY_CREATED_AT = "created_at"
         const val MAX_ENTRIES = 500
+        const val MAX_IMPORT_CHARS = 1_000_000
         const val MAX_NAME_LENGTH = 80
         const val MAX_CATEGORY_LENGTH = 60
         const val MAX_WEBSITE_LENGTH = 200
